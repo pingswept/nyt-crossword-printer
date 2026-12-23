@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYT Crossword Batch Fetcher
 // @namespace    nyt-crossword-batch-fetcher
-// @version      1.2
+// @version      1.3
 // @description  Download & merge a batch of NYT Crossword ink-saver PDFs (default Mon-Sat) without a server.
 // @match        https://www.nytimes.com/crosswords/*
 // @match        https://www.nytimes.com/svc/crosswords/*
@@ -83,24 +83,25 @@
 
   // ---------- NYT API calls (same-origin, cookies sent automatically) ----------
 
+  // One request per date: the old v3/puzzles.json range lookup now returns 404.
   async function fetchPuzzleIds(dates) {
-    const sorted = [...dates].sort((a, b) => a - b);
-    const dateStart = toISODate(sorted[0]);
-    const dateEnd = toISODate(sorted[sorted.length - 1]);
-    const url =
-      `/svc/crosswords/v3/puzzles.json?publish_type=daily&sort_order=asc` +
-      `&sort_by=print_date&date_start=${dateStart}&date_end=${dateEnd}`;
-    log(`[meta] requesting ${url}`);
-    const resp = await fetch(url, { credentials: "same-origin" });
-    log(`[meta] status ${resp.status}`);
-    if (!resp.ok) {
-      throw new Error(`Puzzle metadata lookup failed (status ${resp.status}). Are you logged in?`);
-    }
-    const data = await resp.json();
     const byDate = {};
-    for (const item of data.results || []) {
-      if (item.print_date && item.puzzle_id != null) {
-        byDate[item.print_date] = item.puzzle_id;
+    for (const d of dates) {
+      const iso = toISODate(d);
+      const url = `/svc/crosswords/v6/puzzle/daily/${iso}.json`;
+      log(`[meta] requesting ${url}`);
+      const resp = await fetch(url, {
+        credentials: "same-origin",
+        headers: { "X-Games-Auth-Bypass": "true" },
+      });
+      log(`[meta] status ${resp.status}`);
+      if (resp.status === 401 || resp.status === 403) {
+        throw new Error(`Puzzle metadata lookup refused (status ${resp.status}). Are you logged in?`);
+      }
+      if (!resp.ok) continue; // reported later as "No puzzle id for <date>"
+      const data = await resp.json();
+      if (data.id != null) {
+        byDate[iso] = data.id;
       }
     }
     log(`[meta] found ${Object.keys(byDate).length} puzzle id(s) for ${dates.length} requested date(s)`);
